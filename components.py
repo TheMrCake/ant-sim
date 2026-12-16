@@ -1,11 +1,11 @@
-from uuid import uuid1
-from uuid import UUID
+# Stdlib
+from entity import EntityID
 from abc import ABC
 from enum import Enum
+
+# Local
 from util import Position
 from util import Grid
-
-EntityID = UUID
 
 # Components
 class ComponentID(Enum):
@@ -13,15 +13,28 @@ class ComponentID(Enum):
     PositionComponent = 0
     MoveComponent = 1
     RenderComponent = 2
-    PollenComponent = 3
+    StorageComponent = 3
     # Tags
-    BeeComponent = 4
-    FlowerComponent = 5
-    HiveComponent = 6
+    AntComponent = 4
+    FoodComponent = 5
+    NestComponent = 6
+    VisibleComponent = 7
+    BlockingComponent = 8
+    PheromoneComponent = 9
     # Strategies
-    RandomStrategyComponent = 7
+    RandomStrategyComponent = 10
+    InputStrategyComponent = 11
+    ScoutStrategyComponent = 12
+    RecruitmentStrategyComponent = 13
+    WorkerStrategyComponent = 13
     # Sensors
-    VisualComponent = 8
+    VisualComponent = 14
+    OdorComponent = 15
+    # Pheromones
+    TrailPheromoneComponent = 16
+    ScoutPheromoneComponent = 17
+    NestPheromoneComponent = 18
+    RecruitmentPheromoneComponent = 19
 
 class Component(ABC):
     entity_id: EntityID
@@ -43,12 +56,14 @@ class RenderComponent(Component):
         self.representation = representation
         self.id = ComponentID.RenderComponent
 
-class PollenComponent(Component):
-    count: int
+class StorageComponent(Component):
+    capacity: int
+    elements: list[EntityID]
 
     def __init__(self, count: int = 0) -> None:
-        self.count = count
-        self.id = ComponentID.PollenComponent
+        self.capacity = count
+        self.elements = []
+        self.id = ComponentID.StorageComponent
 
 class MoveComponent(Component):
     new_position: Position
@@ -58,88 +73,93 @@ class MoveComponent(Component):
         self.id = ComponentID.MoveComponent
 
 # Tag Components
-class BeeComponent(Component):
+class AntComponent(Component):
     def __init__(self) -> None:
-        self.id = ComponentID.BeeComponent
+        self.id = ComponentID.AntComponent
 
-class FlowerComponent(Component):
+class FoodComponent(Component):
     def __init__(self) -> None:
-        self.id = ComponentID.FlowerComponent
+        self.id = ComponentID.FoodComponent
 
-class HiveComponent(Component):
+class NestComponent(Component):
     def __init__(self) -> None:
-        self.id = ComponentID.HiveComponent
+        self.id = ComponentID.NestComponent
 
+class VisibleComponent(Component):
+    def __init__(self) -> None:
+        self.id = ComponentID.VisibleComponent
+
+class BlockingComponent(Component):
+    def __init__(self) -> None:
+        self.id = ComponentID.BlockingComponent
 
 # Strategy Components
 class RandomStrategyComponent(Component):
     def __init__(self) -> None:
         self.id = ComponentID.RandomStrategyComponent
 
-
+class InputStrategyComponent(Component):
+    def __init__(self) -> None:
+        self.id = ComponentID.InputStrategyComponent
+    
+class ScoutStrategyComponent(Component):
+    def __init__(self) -> None:
+        self.id = ComponentID.ScoutStrategyComponent
+    
+class RecruitmentStrategyComponent(Component):
+    def __init__(self) -> None:
+        self.id = ComponentID.RecruitmentStrategyComponent
+    
+class WorkerStrategyComponent(Component):
+    def __init__(self) -> None:
+        self.id = ComponentID.WorkerStrategyComponent
+    
 # Sensor Components
 class VisualComponent(Component):
-    vision_range: int
+    range: int
     view: Grid[list[EntityID]] 
 
-    def __init__(self, vision_range) -> None:
-        self.vision_range = vision_range
-        self.view = [[] * pow((vision_range * 2) + 1, 2)]
+    def __init__(self, vision_range: int) -> None:
+        self.range = vision_range
+        vision_size = vision_range * 2 +1;
+        self.view = Grid(vision_size, vision_size, lambda : [])
         self.id = ComponentID.VisualComponent
 
-# Entity Manager
+class OdorComponent(Component):
+    range: int
+    view: Grid[list[EntityID]] 
 
-PreEntity = tuple[Component]
-Entity = dict[ComponentID, Component]
-class EntityManager():
-    instance = None
-    entities: dict[EntityID, Entity] = {}
+    def __init__(self, sense_range: int) -> None:
+        self.range = sense_range
+        vision_size = sense_range * 2 +1;
+        self.view = Grid(vision_size, vision_size, lambda : [])
+        self.id = ComponentID.OdorComponent
 
-    # Singleton implementation ;(
-    def __new__(em):
-        if em.instance is None:
-            em.instance = super().__new__(em)
+# Pheromone Components
+class TrailPheromoneComponent(Component):
+    amount: int
 
-        return em.instance
+    def __init__(self, amount: int) -> None:
+        self.amount = amount
+        self.id = ComponentID.TrailPheromoneComponent
 
+class ScoutPheromoneComponent(Component):
+    amount: int
 
-    def get_entity(self, entity_id: EntityID) -> Entity:
-        entity: Entity | None = self.entities.get(entity_id, None)
-        if entity == None:
-            return []
-        return entity
+    def __init__(self, amount: int) -> None:
+        self.amount = amount
+        self.id = ComponentID.ScoutPheromoneComponent
 
-    def add_entities(self, pre_entities: list[PreEntity]) -> list[EntityID]:
-        entity_ids: list[EntityID] = []
+class NestPheromoneComponent(Component):
+    amount: int
+     
+    def __init__(self, amount: int) -> None:
+        self.amount = amount
+        self.id = ComponentID.NestPheromoneComponent
 
-        for pre_entity in pre_entities:
-            entity_ids.append(self.add_entity(pre_entity))
+class RecruitmentPheromone(Component):
+    amount: int
 
-        return entity_ids
-            
-
-    def add_entity(self, pre_entity: PreEntity) -> EntityID:
-        entity_id = uuid1()
-        
-        entity: Entity = {}
-        for component in pre_entity:
-            component.entity_id = entity_id
-            entity.update({component.id: component})
-        self.entities.update({entity_id: entity})
-        return entity_id
-
-    def remove_entity(self, entity_id: EntityID) -> None:
-        self.entities.pop(entity_id, None)
-            
-
-    def add_component(self, entity_id: EntityID, component: Component) -> None:
-        entity: Entity | None = self.entities.get(entity_id, None)
-        if entity == None:
-            return
-        entity.update({component.id: component})
-
-    def remove_component(self, entity_id: EntityID, component: ComponentID) -> None:
-        entity: Entity | None = self.entities.get(entity_id, None)
-        if entity == None:
-            return
-        entity.pop(component, None)
+    def __init__(self, amount: int) -> None:
+        self.amount = amount
+        self.id = ComponentID.RecruitmentPheromoneComponent
