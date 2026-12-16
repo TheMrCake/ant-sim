@@ -1,25 +1,32 @@
 #!/usr/bin/env python3
+
+# Stdlib
+from components import OdorComponent
 import time
+
+# Local
 from util import *
 from components import *
+from entity import *
 from systems import SystemManager
-from resources import Renderer
-
+from resources import PyGameRenderer, EntityManager
+import parameters
 
 def main() -> None:
     em: EntityManager = EntityManager()
     sm = SystemManager()
-    renderer = Renderer()
+    renderer = PyGameRenderer() # Terminal_Renderer()
 
-    bee: PreEntity = (BeeComponent(), MoveComponent(), PositionComponent(), RenderComponent("B"), PollenComponent(), VisualComponent(2), RandomStrategyComponent())
-    flower: PreEntity = (FlowerComponent(), PositionComponent(), PollenComponent(), RenderComponent("F"))
-    hive: PreEntity = (HiveComponent(), PositionComponent())
+    ant: PreEntity = [AntComponent(), VisibleComponent(), MoveComponent(), PositionComponent(), RenderComponent("A"), StorageComponent(), VisualComponent(2), ScoutStrategyComponent(), OdorComponent(4)]
+    food: PreEntity = [FoodComponent(), VisibleComponent(), PositionComponent(Position(4, 4)), StorageComponent(), RenderComponent("F")]
+    nest: PreEntity = [NestComponent(), VisibleComponent(), PositionComponent(), RenderComponent("N")]
 
-    em.add_entities([bee, flower, hive])
+    em.add_entities([ant, food, nest])
 
-    # Simulation loop parameters
-    TICK_RATE = 1  # 1 step per second
-    TICK_TIME = 1.0 / TICK_RATE
+    for component_id, system in sm.init_systems.items():
+        entities = filter(lambda entity: entity.get_component(component_id) != None, em.entities.values())
+        for entity in entities:
+            system(entity)
 
     print("Starting simulation... Press Ctrl+C to stop.")
     
@@ -29,9 +36,9 @@ def main() -> None:
         # 1. Clear previous render buffer
         renderer.clear()
 
-        # 2. Run Systems sequentially in exact order
+        # 2. Run Systems sequentially
         for component_id, system in sm.systems.items():
-            entities = filter(lambda entity: entity.get(component_id, None) != None, em.entities.values())
+            entities = filter(lambda entity: entity.get_component(component_id) != None, em.entities.values())
             for entity in entities:
                 system(entity)
 
@@ -40,7 +47,7 @@ def main() -> None:
 
         # 4. Lock frame rate
         elapsed = time.perf_counter() - start_time
-        sleep_time = TICK_TIME - elapsed
+        sleep_time = parameters.TICK_TIME - elapsed
         if sleep_time > 0:
             time.sleep(sleep_time)
 

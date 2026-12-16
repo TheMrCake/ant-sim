@@ -1,23 +1,25 @@
+# Stdlib
 from enum import Enum
-from copy import copy
+from copy import copy, deepcopy
 from collections.abc import Callable
-from ast import TypeVar
-WORLD_SIZE = 10
-MAX_POS = WORLD_SIZE - 1
-MIN_POS = 0
 
 class Direction(Enum):
-    N  = 0
-    NE = 1
-    E  = 2
-    SE = 3
-    S  = 4
-    SW = 5
-    W  = 6
-    NW = 7
+    SW   = 0
+    S    = 1
+    SE   = 2
+    W    = 3
+    NONE = 4
+    E    = 5
+    NW   = 6
+    N    = 7
+    NE   = 8
 
-DIRECTIONS: tuple[Direction] = (Direction.N, Direction.NE, Direction.E, Direction.SE, Direction.S, Direction.SW, Direction.W, Direction.NW)
-    
+DIRECTIONS: set[Direction] = {
+    Direction.SW, Direction.S, Direction.SE,
+    Direction.W,  Direction.NONE, Direction.E,
+    Direction.NW, Direction.N,  Direction.NE,
+}
+
 class Position():
     x: int
     y: int
@@ -25,17 +27,16 @@ class Position():
     def __init__(self, x: int, y: int) -> None:
         self.x = x
         self.y = y
-    def __eq__(self, other: Position) -> bool:
-        return self.x is other.x and self.y is other.y
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, Position):
+            return NotImplemented
+        return self.x == other.x and self.y == other.y
 
     def __repr__(self) -> str:
         return f"({self.x}, {self.y})"
 
-    def copy(self) -> Position:
-        return Position(self.x, self.y)
-
     def move_position(self, direction: Direction) -> Position:
-        self_copy = self.copy()
+        self_copy = copy(self)
 
         match direction:
             case Direction.N:
@@ -58,25 +59,33 @@ class Position():
             case Direction.NW:
                 self_copy.y +=  1
                 self_copy.x += -1
+            case Direction.NONE:
+                pass
 
         return self_copy
 
-T = TypeVar('T')
-class Grid():
+class Grid[T]():
     width: int
     height: int
     buffer: list[T]
+    default_factory: Callable
 
     def __init__(self, width: int, height: int, default_factory: Callable = lambda: None) -> None:
         self.width = width
         self.height = height
+        self.default_factory = default_factory
         self.buffer = [default_factory()] * width * height
 
     def pos_to_index(self, pos: Position) -> int:
         return pos.x + (self.width * pos.y)
 
+    def index_to_pos(self, index: int) -> Position:
+        x: int = index % self.width
+        y: int = index // self.width
+        return Position(x, y)
+
     def get_at_copy(self, pos: Position) -> T:
-        return copy.deepcopy(self.get_at(pos))
+        return deepcopy(self.get_at(pos))
 
     def get_at(self, pos: Position) -> T:
         if not (0 <= pos.x < self.width and 0 <= pos.y < self.height):
@@ -88,18 +97,30 @@ class Grid():
             raise IndexError(f"Position ({pos.x}, {pos.y}) out of bounds.")
         self.buffer[self.pos_to_index(pos)] = value
 
+    def get_row(self, y: int) -> list[T]:
+        if not (0 <= y < self.height):
+            raise IndexError(f"Row {y} out of bounds.")
+        pos = self.pos_to_index(Position(0, y))
+        return self.buffer[pos : pos + self.width]
+
+    def get_col(self, x: int) -> list[T]:
+        if not (0 <= x < self.width):
+            raise IndexError(f"Row {x} out of bounds.")
+        return [self.buffer[x + y * self.width] for y in range(self.height)]
+
     def sub_grid(self, pos_1: Position, pos_2: Position) -> Grid[T]:
         p1 = Position(min(pos_1.x, pos_2.x), min(pos_1.y, pos_2.y))
         p2 = Position(max(pos_1.x, pos_2.x), max(pos_1.y, pos_2.y))
 
         out_buffer: list[T] = []
 
-        for y in range(p1.y, p2.y):
+        # inclusive range
+        for y in range(p1.y, p2.y + 1):
             i_1 = p1.x + (y * self.width)
             i_2 = p2.x + (y * self.width)
-            out_buffer.extend(self.buffer[i_1:i_2])
+            out_buffer.extend(self.buffer[i_1:(i_2 + 1)])
 
-        out_grid: Grid[T] = Grid(p2.x - p1.x, p2.y - p1.y)
+        out_grid: Grid[T] = Grid(p2.x - p1.x + 1, p2.y - p1.y + 1, self.default_factory)
         out_grid.buffer = out_buffer
         return out_grid
 
@@ -131,3 +152,9 @@ class Grid():
         self.width = new_width
         self.height = new_height
         self.buffer = new_buffer
+
+    def filter(self, filter: Callable[[T], bool]) -> Grid:
+        filtered_buffer: list[T] = list(map(lambda elem : self.default_factory() if not filter(elem) else elem, self.buffer))
+        output = Grid(self.width, self.height, self.default_factory)
+        output.buffer = filtered_buffer
+        return output
