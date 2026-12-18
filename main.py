@@ -17,22 +17,37 @@ def main() -> None:
     sm = SystemManager()
     renderer = PyGameRenderer() # Terminal_Renderer()
 
-    ants: list[PreEntity] = [[AntComponent(),
-         VisibleComponent(),
-         MoveComponent(),
-         PositionComponent(parameters.NEST_POS),
-         RenderComponent("A", 1),
-         StorageComponent(),
-         VisualComponent(2),
-         ScoutStrategyComponent(),
-         OdorComponent(4),
-         MemoryComponent()]
-        for i in range(parameters.NUM_ANTS)]
-    food: PreEntity = [FoodComponent(), VisibleComponent(), PositionComponent(Position(20, 23)), StorageComponent(), RenderComponent("F", 2)]
-    nest: PreEntity = [NestComponent(), VisibleComponent(), PositionComponent(parameters.NEST_POS), RenderComponent("N", 0)]
+    nest: PreEntity = [
+        NestComponent(),
+        VisibleComponent(),
+        PositionComponent(parameters.NEST_POS),
+        DepositComponent(),
+        RenderComponent("N", 0)
+    ]
+    ants: list[PreEntity] = [[
+        AntComponent(),
+        VisibleComponent(),
+        MoveComponent(),
+        PositionComponent(parameters.NEST_POS),
+        RenderComponent("A", 1),
+        StorageComponent(5),
+        VisualComponent(2),
+        ScoutStrategyComponent(),
+        OdorComponent(4),
+        MemoryComponent()]
+        for i in range(parameters.NUM_ANTS)
+    ]
+    foods: list[PreEntity] = [[
+        FoodComponent(),
+        VisibleComponent(),
+        PositionComponent(Position(20, 23)),
+        RenderComponent("F", 2)]
+        for i in range(500)
+    ]
 
-    initial_entities = [food, nest]
+    initial_entities = [nest]
     initial_entities.extend(ants)
+    initial_entities.extend(foods)
     em.add_entities(initial_entities)
 
     for component_id, system in sm.init_systems.items():

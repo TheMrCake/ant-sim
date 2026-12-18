@@ -1,19 +1,22 @@
 # Stdlib
-from pygame import Color
 from typing import Any
 from abc import ABC, abstractmethod
-import parameters
 from typing import Literal
 from typing import TYPE_CHECKING
 from enum import Enum
 import random
 
+# PyGame
+from pygame import Color
+
 # Local
 from util import Position
 from util import Grid
+import parameters
 
 if TYPE_CHECKING:
-    from entity import EntityID, Entity
+    from resources import EntityManager
+    from entity import EntityID, Entity, PreEntity
 
 # Components
 class ComponentID(Enum):
@@ -22,30 +25,31 @@ class ComponentID(Enum):
     MoveComponent = 1
     RenderComponent = 2
     StorageComponent = 3
+    DepositComponent = 4
     # Tags
-    AntComponent = 4
-    FoodComponent = 5
-    NestComponent = 6
-    VisibleComponent = 7
-    BlockingComponent = 8
-    PheromoneComponent = 9
+    AntComponent = 5
+    FoodComponent = 6
+    NestComponent = 7
+    VisibleComponent = 8
+    BlockingComponent = 9
+    PheromoneComponent = 10
+    PickupableComponent = 11
     # Strategies
-    RandomStrategyComponent = 10
-    InputStrategyComponent = 11
-    ScoutStrategyComponent = 12
-    RecruiterStrategyComponent = 13
-    RecruiteeStrategyComponent = 14
-    WorkerStrategyComponent = 15
+    RandomStrategyComponent = 12
+    InputStrategyComponent = 13
+    ScoutStrategyComponent = 14
+    RecruiterStrategyComponent = 15
+    WorkerStrategyComponent = 17
     # Sensors
-    VisualComponent = 16
-    OdorComponent = 17
+    VisualComponent = 18
+    OdorComponent = 19
     # Pheromones
-    TrailPheromoneComponent = 18
-    ScoutPheromoneComponent = 19
-    NestPheromoneComponent = 20
-    RecruitmentPheromoneComponent = 21
+    TrailPheromoneComponent = 20
+    ScoutPheromoneComponent = 21
+    NestPheromoneComponent = 22
+    RecruitmentPheromoneComponent = 23
     # Other
-    MemoryComponent = 22
+    MemoryComponent = 24
 
 class Component(ABC):
     entity_id: EntityID
@@ -71,15 +75,38 @@ class RenderComponent(Component):
         self.color = color
         self.id = ComponentID.RenderComponent
 
+class DepositComponent(Component):
+    elements: list[PreEntity]
+
+    def __init__(self) -> None:
+        self.elements = []
+        self.id = ComponentID.DepositComponent
+
+    def add_element(self, entity: Entity) -> None:
+        EntityManager().remove_entity(entity.id)
+        self.elements.append(list(entity.components.values()))
+
 class StorageComponent(Component):
     capacity: int
-    elements: list[EntityID]
+    elements: list[PreEntity]
 
-    def __init__(self, count: int = 0) -> None:
-        self.capacity = count
+    def __init__(self, capacity: int) -> None:
+        self.capacity = capacity
         self.elements = []
         self.id = ComponentID.StorageComponent
 
+    def add_element(self, entity: Entity) -> None | Entity:
+        if self.at_capacity():
+            return entity
+        EntityManager().remove_entity(entity.id)
+        self.elements.append(list(entity.components.values()))
+
+    def pop(self, index: int = 0) -> Entity:
+        return EntityManager().add_entity_full(self.elements.pop(index))
+
+    def at_capacity(self) -> bool:
+        return len(self.elements) >= self.capacity
+    
 class MoveComponent(Component):
     new_position: Position
 
@@ -130,10 +157,6 @@ class RecruiterStrategyComponent(Component):
     def __init__(self) -> None:
         self.remaining_releases = parameters.RECRUITER_RELEASES
         self.id = ComponentID.RecruiterStrategyComponent
-
-class RecruiteeStrategyComponent(Component):
-    def __init__(self) -> None:
-        self.id = ComponentID.RecruiteeStrategyComponent
     
 class WorkerStrategyComponent(Component):
     def __init__(self) -> None:
@@ -255,7 +278,6 @@ COMPONENT_REGISTRY: dict[ComponentID, type[Component]] = {
     ComponentID.InputStrategyComponent: InputStrategyComponent,
     ComponentID.ScoutStrategyComponent: ScoutStrategyComponent,
     ComponentID.RecruiterStrategyComponent: RecruiterStrategyComponent,
-    ComponentID.RecruiteeStrategyComponent: RecruiteeStrategyComponent,
     ComponentID.WorkerStrategyComponent: WorkerStrategyComponent,
     ComponentID.VisualComponent: VisualComponent,
     ComponentID.OdorComponent: OdorComponent,

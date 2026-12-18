@@ -13,9 +13,10 @@ from pygame import Font
 import parameters
 from util import Grid, Position
 from entity import Entity
-from components import ComponentID, Component
+from components import ComponentID
 
 if TYPE_CHECKING:
+    from components import Component
     from entity import EntityID, PreEntity
 
 # Resources

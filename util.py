@@ -62,14 +62,34 @@ class Position():
         if not isinstance(other, Position):
             return NotImplemented
         return Position(self.x + other.x, self.y + other.y)
+
+    def __sub__(self, other: object) -> Position:
+        if not isinstance(other, Position):
+            return NotImplemented
+        return Position(self.x - other.x, self.y - other.y)
     
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Position):
             return NotImplemented
         return self.x == other.x and self.y == other.y
 
+    def __mul__(self, other: object) -> Position:
+        if not isinstance(other, int):
+            return NotImplemented
+        return Position(self.x * other, self.y * other)
+        
+    # idk why __rfloordiv__ wasn't working, so I did this
+    def floor_div(self, other: object) -> Position:
+        if not isinstance(other, int):
+            return NotImplemented
+        return Position(self.x // other, self.y // other)
+
     def __repr__(self) -> str:
         return f"({self.x}, {self.y})"
+
+    def distance_sq(self, other: Position) -> int:
+        diff = self - other
+        return (diff.x ** 2) + (diff.y ** 2)
 
     def move_position(self, direction: Direction) -> Position:
         self_copy = copy(self)
