@@ -1,22 +1,23 @@
 # Stdlib
-from entity import Entity
-from components import RecruitmentStrategyComponent, ComponentID, OdorComponent
+from typing import cast
+from typing import TYPE_CHECKING
 from typing import Literal
-from resources import OOB, EntityManager
 import random
 
 # Local
+import parameters
+from components import *
+from resources import EntityManager, PositionGrid, PyGameRenderer, OOB 
+from entity import Entity
 from components import *
 from util import *
-from resources import PositionGrid, PyGameRenderer
-from util import Direction
 
 # Initial Systems
 def position_system(entity: Entity) -> None:
     pg = PositionGrid()
     initial_pos: Position = copy(entity.get_component_or_panic(ComponentID.PositionComponent).position)
 
-    pg.update(entity.id, Position(0, 0), initial_pos)
+    pg.new_positioned_entity(entity.id, initial_pos)
 
 # Sensory Systems
 def visual_system(entity: Entity) -> None:
@@ -30,22 +31,20 @@ def visual_system(entity: Entity) -> None:
     pos_1: Position = Position(agent_pos.x - vm_comp.range, agent_pos.y - vm_comp.range)
     pos_2: Position = Position(agent_pos.x + vm_comp.range, agent_pos.y + vm_comp.range)
 
-    def check_visual(elem: Literal[-1] | list[tuple[EntityID, Entity]]) -> bool:
+    def check_visual(elem: Literal[-1] | list[Entity]) -> bool:
         if elem == OOB:
             return True
         for e in elem:
-            if e[1].get_component(ComponentID.VisibleComponent) is not None:
-                print(f"{e[1].get_component_or_panic(ComponentID.RenderComponent).representation}")
+            if e.get_component(ComponentID.VisibleComponent) is not None:
                 return True
         return False
 
-    print(pg.grid.buffer)
     vm_comp.view = pg.sub_grid(pos_1, pos_2).filter(check_visual)
 
 def odor_system(entity: Entity) -> None:
     pg = PositionGrid()
 
-    odor_comp: OdorComponent = entity.get_component_or_panic(ComponentID.VisualComponent)
+    odor_comp: OdorComponent = entity.get_component_or_panic(ComponentID.OdorComponent)
     pos_comp: PositionComponent = entity.get_component_or_panic(ComponentID.PositionComponent)
 
     agent_pos = pos_comp.position
@@ -53,11 +52,11 @@ def odor_system(entity: Entity) -> None:
     pos_1: Position = Position(agent_pos.x - odor_comp.range, agent_pos.y - odor_comp.range)
     pos_2: Position = Position(agent_pos.x + odor_comp.range, agent_pos.y + odor_comp.range)
 
-    def check_sense(elem: Literal[-1] | list[tuple[EntityID, Entity]]) -> bool:
+    def check_sense(elem: Literal[-1] | list[Entity]) -> bool:
         if elem == OOB:
             return True
         for e in elem:
-            if e[1].get_component(ComponentID.PheromoneComponent) is not None:
+            if e.get_component(ComponentID.PheromoneComponent) is not None:
                 return True
         return False
 
@@ -98,92 +97,275 @@ def random_strategy_system(entity: Entity) -> None:
     move_comp: MoveComponent = entity.get_component_or_panic(ComponentID.MoveComponent)
     vm_comp: VisualComponent = entity.get_component_or_panic(ComponentID.VisualComponent)
 
-    center = Position(vm_comp.range, vm_comp.range)
-
-    decision: Direction = random_open_move(center, vm_comp.view) or Direction.NONE
+    moves = open_directions(vm_comp.view)
+    decision: Direction = random.choice(moves) if moves is not None else Direction.NONE
     move_comp.new_position = position_comp.position.move_position(decision) # stay put
 
 def scout_strategy_system(entity: Entity) -> None:
+    entity.get_component_or_panic(ComponentID.RenderComponent).color = parameters.SCOUT_STRAT_COLOR
     position_comp: PositionComponent = entity.get_component_or_panic(ComponentID.PositionComponent)
     move_comp: MoveComponent = entity.get_component_or_panic(ComponentID.MoveComponent)
     vm_comp: VisualComponent = entity.get_component_or_panic(ComponentID.VisualComponent)
     odor_comp: OdorComponent = entity.get_component_or_panic(ComponentID.OdorComponent)
 
-    food: list[Entity] = desired_entities_from_view(vm_comp.view, ComponentID.FoodComponent)
-    if food != []:
+    food = desired_entities_from_view(vm_comp.view, ComponentID.FoodComponent)
+    if food is not None:
         entity.remove_component(ComponentID.ScoutStrategyComponent)
-        entity.add_or_update_component(RecruitmentStrategyComponent())
+        entity.add_or_update_component(RecruiterStrategyComponent())
+        entity.get_component_or_panic(ComponentID.RenderComponent).color = parameters.RECRUITER_STRAT_COLOR
+        mem_comp: MemoryComponent = entity.get_component_or_panic(ComponentID.MemoryComponent)
+        food_pos = food[0].get_component_or_panic(ComponentID.PositionComponent).position
+        mem_comp.memories.update({"food_pos": PositionMemory(food_pos)})
         print("Scout found food!")
+        return
 
-    print(vm_comp.view.buffer)
-    scout_pheromones: list[Entity] = desired_entities_from_view(odor_comp.view, ComponentID.ScoutPheromoneComponent)
-    center = Position(vm_comp.range, vm_comp.range)
+    recruitment_pheromones = desired_entities_from_view(odor_comp.view, ComponentID.RecruitmentPheromoneComponent)
+    if recruitment_pheromones is not None:
+        entity.remove_component(ComponentID.ScoutStrategyComponent)
+        entity.add_or_update_component(RecruiteeStrategyComponent())
+        print("Ant got recruited!")
+        return
 
-    print("stuff")
-    decision: Direction = random_open_move(center, vm_comp.view) or Direction.NONE
+    scout_pheromones = desired_entities_from_view(odor_comp.view, ComponentID.ScoutPheromoneComponent) or []
+
+    # Calculate avg scout pheromone pos
+    pheromone_avg = Position(0, 0)
+
+    for pheromone in scout_pheromones:
+        pos = pheromone.get_component_or_panic(ComponentID.PositionComponent).position
+        pheromone_avg += pos
+
+    decision: Direction = Direction.NONE
+    if len(scout_pheromones) != 0:
+        pheromone_avg.x = pheromone_avg.x // len(scout_pheromones) 
+        pheromone_avg.y = pheromone_avg.y // len(scout_pheromones) 
+
+        towards_avg_pheromone = move_toward(position_comp.position, pheromone_avg) or Direction.NONE
+        away_avg_pheromone = towards_avg_pheromone.opposite()
+
+        decision = move_closest_rand(away_avg_pheromone, vm_comp.view) or Direction.NONE
+    else:
+        moves = open_directions(vm_comp.view)
+        decision = random.choice(moves) if moves is not None else Direction.NONE
+
     move_comp.new_position = position_comp.position.move_position(decision)
 
-def recruitment_strategy_system(entity: Entity) -> None:
+    release_pheromone(position_comp.position, ComponentID.ScoutPheromoneComponent, parameters.SCOUT_ADD_STRENGTH)
+
+
+def recruiter_strategy_system(entity: Entity) -> None:
+    entity.get_component_or_panic(ComponentID.RenderComponent).color = parameters.RECRUITER_STRAT_COLOR
+    position_comp: PositionComponent = entity.get_component_or_panic(ComponentID.PositionComponent)
+    move_comp: MoveComponent = entity.get_component_or_panic(ComponentID.MoveComponent)
+    vm_comp: VisualComponent = entity.get_component_or_panic(ComponentID.VisualComponent)
+    recruiter_comp: RecruiterStrategyComponent = entity.get_component_or_panic(ComponentID.RecruiterStrategyComponent)
+    mem_comp: MemoryComponent = entity.get_component_or_panic(ComponentID.MemoryComponent)
+
+    food_pos = mem_comp.get("food_pos", Position)
+    if food_pos is None:
+        foods = desired_entities_from_view(vm_comp.view, ComponentID.FoodComponent)
+        if foods is None:
+            # The food is gone, lets go find new food
+            entity.remove_component(ComponentID.RecruiterStrategyComponent)
+            entity.add_or_update_component(ScoutStrategyComponent())
+            return
+
+        f_p_comp: PositionComponent = foods[0].get_component_or_panic(ComponentID.PositionComponent)
+        food_pos = f_p_comp.position
+    
+    towards_food = move_toward(position_comp.position, food_pos)
+    if towards_food is not None:
+        decision = move_closest_rand(towards_food, vm_comp.view) or Direction.NONE
+        if decision == Direction.NONE:
+            entity.remove_component(ComponentID.RecruiterStrategyComponent)
+            entity.add_or_update_component(ScoutStrategyComponent())
+            print("Ant is confused, going to scout")
+            return
+        move_comp.new_position = position_comp.position.move_position(decision)
+        return
+
+    # Release recruitment pheromone -- WE WANT YOU!!!
+
+    release_pheromone(position_comp.position, ComponentID.RecruitmentPheromoneComponent, parameters.RECRUITMENT_ADD_STRENGTH)
+
+    recruiter_comp.remaining_releases -= 1
+    if recruiter_comp.remaining_releases <= 0:        
+        entity.remove_component(ComponentID.RecruiterStrategyComponent)
+        entity.add_or_update_component(RecruiteeStrategyComponent())
+
+def recruitee_strategy_system(entity: Entity) -> None:
+    entity.get_component_or_panic(ComponentID.RenderComponent).color = parameters.RECRUITEE_STRAT_COLOR
     position_comp: PositionComponent = entity.get_component_or_panic(ComponentID.PositionComponent)
     move_comp: MoveComponent = entity.get_component_or_panic(ComponentID.MoveComponent)
     vm_comp: VisualComponent = entity.get_component_or_panic(ComponentID.VisualComponent)
 
-    pass
-
 def worker_strategy_system(entity: Entity) -> None:    
-    
-    pass
+    entity.get_component_or_panic(ComponentID.RenderComponent).color = parameters.WORKER_STRAT_COLOR
+    position_comp: PositionComponent = entity.get_component_or_panic(ComponentID.PositionComponent)
+    move_comp: MoveComponent = entity.get_component_or_panic(ComponentID.MoveComponent)
+    vm_comp: VisualComponent = entity.get_component_or_panic(ComponentID.VisualComponent)
 
 # Strategy Systems Helpers
-def desired_entities_from_view(view: Grid[list[EntityID]] | Grid[list[EntityID] | Literal[-1]], desired: ComponentID) -> list[Entity]:
-    desired_entities: list[Entity] = []
+def release_pheromone(pos: Position, pheromone_id: ComponentID, add_strength: int):
+    pg: PositionGrid = PositionGrid()
     em: EntityManager = EntityManager()
 
+    gen = (entity for entity in pg.grid.get_at(pos)
+                              if entity.has_component(ComponentID.PheromoneComponent))
+    ph_comp: Any = create_component_from_id(pheromone_id)
+
+    pheromone_entity = next(gen, None) or em.add_entity_full([PheromoneComponent(),
+                                                                    RenderComponent("P", 5, ph_comp.color),
+                                                                    PositionComponent(pos),
+                                                                    ph_comp])
+
+    phero_comp: Any = pheromone_entity.get_component(pheromone_id) or ph_comp
+    phero_comp.amount += add_strength
+
+def move_closest_rand(desired_direction: Direction, view: Grid[list[Entity] | Literal[-1]]) -> Direction | None:
+    out = move_closest(desired_direction, view)
+
+    if out is None:
+        return None
+
+    open_moves = open_directions(view)
+
+    if open_moves is None:
+        return None
+
+    num_turns = random.choices(range((len(DIRECTIONS) + 1) // 2), parameters.RANDOM_TURN_CHANCE)[0]
+    turn_direction = random.choice(range(2))
+
+    for _ in range(num_turns):
+        if turn_direction == 0:
+            out = out.left()
+        else:
+            out = out.right()
+
+    while out not in open_moves:
+        if turn_direction == 0:
+            out = out.left()
+        else:
+            out = out.right()
+        
+    return out
+
+def move_closest(desired_direction: Direction, view: Grid[list[Entity] | Literal[-1]]) -> Direction | None:
+    open_moves = open_directions(view) or []
+    if len(open_moves) == 0:
+        return None
+    if desired_direction == Direction.NONE:
+        return random.choice(open_moves)
+    if desired_direction in open_moves:
+        return desired_direction
+
+    current_direction: Direction = desired_direction.left()
+    for d in DIRECTIONS:
+        if current_direction in open_moves:
+            return current_direction
+        current_direction = current_direction.left()
+
+    return None
+                
+def move_toward(current_pos: Position, desired_pos: Position) -> Direction | None:
+    if current_pos == desired_pos:
+        return None
+
+    direction_index = len(DIRECTIONS) // 2
+
+    if desired_pos.x > current_pos.x:
+        direction_index += 1
+    elif desired_pos.x < current_pos.x:
+        direction_index -= 1
+
+    if desired_pos.y > current_pos.y:
+        direction_index += 3
+    elif desired_pos.y < current_pos.y:
+        direction_index -= 3
+
+    return DIRECTIONS[direction_index]
+
+def desired_entities_from_view(view: Grid[list[Entity] | Literal[-1]], desired: ComponentID) -> list[Entity] | None:
+    desired_entities: list[Entity] = []
+
     # check every cell in view
-    for cell in view.buffer:
-        if cell is None or cell == [] or cell == -1:
+    for cell_entities in view.buffer:
+        if cell_entities is None or cell_entities == [] or cell_entities == -1:
             continue
 
-        entities = em.get_entities(cell)
-        for entity_index in range(len(entities)):
-            entity = entities[entity_index]
+        for entity_index in range(len(cell_entities)):
+            entity = cell_entities[entity_index]
             if entity is None:
-                print(f"Unknown entity: {cell[entity_index]}")
+                print(f"Unknown entity: {cell_entities[entity_index]}")
                 continue
             if entity.has_component(desired):
                 desired_entities.append(entity)
 
+    if len(desired_entities) == 0:
+        return None
     return desired_entities
-    
 
-def random_open_move(center: Position, view: Grid) -> Direction | None:
+def open_directions(view: Grid[Literal[-1] | list[Entity]]) -> list[Direction] | None:
+    center = Position(view.width // 2, view.height // 2)
+
     open_directions: list[Direction] = []
     # check neighbouring cell in every direction
     for direction in DIRECTIONS:
         neighbour_pos = center.move_position(direction)
-        cell: Literal[-1] | list = view.get_at(neighbour_pos)
-         # OOB (-1) and occupied cells fail this
-        if cell is None or cell == []:
-            open_directions.append(direction)
+        cell = view.get_at(neighbour_pos)
+
+        # OOB (-1) and blocking cells fail this
+        match cell:
+            case -1:
+                continue
+            case _:
+                if True in [e.has_component(ComponentID.BlockingComponent) for e in cell]:
+                    continue
+        open_directions.append(direction)
 
     if len(open_directions) == 0:
         return None
-    return random.choice(open_directions)
+    return open_directions
 
-# Pheromone Systems
-def scout_pheromone_system(entity: Entity) -> None:
-    pass
+# Misc Systems
+def pheromone_system(entity: Entity) -> None:
+    # This whole pheromone stuff is genuinely some of the worst code I have written I am so sorry
+    # I would make this all so much better if I were to do this again, but here we are
+    phero_components: list[Component] = [e for e in [
+        entity.get_component(ComponentID.TrailPheromoneComponent),
+        entity.get_component(ComponentID.ScoutPheromoneComponent),
+        entity.get_component(ComponentID.RecruitmentPheromoneComponent),
+        entity.get_component(ComponentID.NestPheromoneComponent),
+    ] if e is not None]
 
-def recruitment_pheromone_system(entity: Entity) -> None:
-    pass
+    if len(phero_components) <= 0:
+        EntityManager().remove_entity(entity.id)
+        return
 
-def trail_pheromone_system(entity: Entity) -> None:
-    pass
+    phero_components.sort(key=lambda e: cast(BasePheromone, e).amount)
 
-def nest_pheromone_system(entity: Entity) -> None:
-    pass
+    # Make pheromone color match pheromone with most amount on tile
+    render_comp: RenderComponent = entity.get_component_or_panic(ComponentID.RenderComponent)
+    render_comp.color = cast(BasePheromone, phero_components[0]).color
 
-# Resource Systems
+    for phero_comp in phero_components:
+        if phero_comp is None:
+            continue
+        base_phero = cast(BasePheromone, phero_comp)
+        base_phero.decay()
+        if base_phero.amount <= 0:
+            entity.remove_component(phero_comp.id)
+            print(f"pheromone decayed: {phero_comp.id}")
+
+        if issubclass(type(phero_comp), SpreadablePheromone):
+            # spread it somehow
+            cast(SpreadablePheromone, phero_comp).spread_denom
+
+def memory_decay_system(entity: Entity) -> None:
+    mem_comp: MemoryComponent = entity.get_component_or_panic(ComponentID.MemoryComponent)
+    for memory in mem_comp.memories.values():
+        memory.decay()
+
 def move_system(entity: Entity) -> None:
     pg = PositionGrid()
     entity_id: EntityID = entity.get_component_or_panic(ComponentID.MoveComponent).entity_id
@@ -192,13 +374,14 @@ def move_system(entity: Entity) -> None:
 
     pg.update(entity_id, old_pos, new_pos)
     entity.get_component_or_panic(ComponentID.PositionComponent).position = new_pos
-    entity.get_component_or_panic(ComponentID.MoveComponent).new_position = Position(0, 0)
-    print(new_pos)
+    mem_comp: MemoryComponent | None = entity.get_component(ComponentID.MemoryComponent)
+    if mem_comp is not None:
+        mem_comp.memories.update({"last_position": PositionMemory(old_pos)})
 
 def render_system(entity: Entity) -> None:
     render_comp: RenderComponent = entity.get_component_or_panic(ComponentID.RenderComponent)
     pos: Position = entity.get_component_or_panic(ComponentID.PositionComponent).position
-    PyGameRenderer().buffer.set_at(pos, render_comp.representation)
+    PyGameRenderer().buffer.get_at(pos).append((render_comp.priority, render_comp.repr, render_comp.color))
 
 class SystemManager():
     # The initial systems to run once
@@ -207,7 +390,10 @@ class SystemManager():
     }
     # The system must be registered in this dict,
     # with the primary component that is required
+    # in the correct order
     systems: dict[ComponentID, Callable[[Entity], None]] = {
+        # Pheromone Systems
+        ComponentID.PheromoneComponent: pheromone_system,
         # Sensory Systems
         ComponentID.VisualComponent: visual_system,
         ComponentID.OdorComponent: odor_system,
@@ -215,14 +401,11 @@ class SystemManager():
         ComponentID.InputStrategyComponent: input_strategy_system,
         ComponentID.RandomStrategyComponent: random_strategy_system,
         ComponentID.ScoutStrategyComponent: scout_strategy_system,
-        ComponentID.RecruitmentStrategyComponent: recruitment_strategy_system,
+        ComponentID.RecruiterStrategyComponent: recruiter_strategy_system,
+        ComponentID.RecruiteeStrategyComponent: recruitee_strategy_system,
         ComponentID.WorkerStrategyComponent: worker_strategy_system,
-        # Pheromone Systems
-        ComponentID.ScoutPheromoneComponent: scout_pheromone_system,
-        ComponentID.RecruitmentPheromoneComponent: recruitment_pheromone_system,
-        ComponentID.TrailPheromoneComponent: trail_pheromone_system,
-        ComponentID.NestPheromoneComponent: nest_pheromone_system,
-        # Misc Systems
+        # Other Systems
+        ComponentID.MemoryComponent: memory_decay_system,
         ComponentID.MoveComponent: move_system,
         ComponentID.RenderComponent: render_system
     }

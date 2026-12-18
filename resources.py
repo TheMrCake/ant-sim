@@ -1,4 +1,6 @@
 # Stdlib
+from pygame import Color
+from typing import TYPE_CHECKING
 from uuid import uuid1
 from copy import copy
 
@@ -9,9 +11,12 @@ from pygame import Font
 
 # Local
 import parameters
-from entity import EntityID, Entity, PreEntity
 from util import Grid, Position
+from entity import Entity
 from components import ComponentID, Component
+
+if TYPE_CHECKING:
+    from entity import EntityID, PreEntity
 
 # Resources
 class EntityManager():
@@ -38,18 +43,33 @@ class EntityManager():
 
         return entities
 
-            
-    def add_entity(self, pre_entity: PreEntity) -> EntityID:
+    def add_entity_full(self, pre_entity: PreEntity) -> Entity:
         entity_id = uuid1()
         entity = Entity(entity_id, pre_entity)
         self.entities.update({entity_id: entity})
-        return entity_id
+        position_comp = entity.get_component(ComponentID.PositionComponent)
+
+        if position_comp is not None:
+            PositionGrid().new_positioned_entity(entity_id, position_comp.position)
+
+        return entity
+
+    def add_entities_full(self, pre_entities: list[PreEntity]) -> list[Entity]:
+        entity_ids: list[Entity] = []
+
+        for pre_entity in pre_entities:
+            entity_ids.append(self.add_entity_full(pre_entity))
+
+        return entity_ids
+
+    def add_entity(self, pre_entity: PreEntity) -> EntityID:
+        return self.add_entity_full(pre_entity).id
 
     def add_entities(self, pre_entities: list[PreEntity]) -> list[EntityID]:
         entity_ids: list[EntityID] = []
 
         for pre_entity in pre_entities:
-            entity_ids.append(self.add_entity(pre_entity))
+            entity_ids.append(self.add_entity_full(pre_entity).id)
 
         return entity_ids
 
@@ -58,7 +78,7 @@ class EntityManager():
         self.entities.pop(entity_id, None)
             
 
-    def add_component(self, entity_id: EntityID, component: Component) -> None:
+    def add_or_update_component(self, entity_id: EntityID, component: Component) -> None:
         entity: Entity | None = self.entities.get(entity_id, None)
         if entity == None:
             return
@@ -73,13 +93,25 @@ class EntityManager():
 OOB = -1
 class PositionGrid():
     instance = None
-    grid: Grid[list[tuple[EntityID, Entity]]] = Grid(parameters.WORLD_SIZE, parameters.WORLD_SIZE, lambda : [])
+    grid: Grid[list[Entity]] = Grid(parameters.WORLD_SIZE, parameters.WORLD_SIZE, lambda : [])
 
     def __new__(pg):
         if pg.instance is None:
             pg.instance = super().__new__(pg)
 
         return pg.instance
+
+    def new_positioned_entity(self, entity_id: EntityID, pos: Position) -> None:
+        em: EntityManager = EntityManager()
+        if (entity := em.get_entity(entity_id)) is None:
+            return
+
+        entity_list_cell = self.grid.get_at(pos)
+        if len(entity_list_cell) > 0:
+            entity_list_cell.append(entity)
+        else:
+            self.grid.set_at(pos, [entity])
+        
 
     def update(self, entity_id: EntityID, old_pos: Position, new_pos: Position) -> None:
         em: EntityManager = EntityManager()
@@ -89,15 +121,15 @@ class PositionGrid():
         entity_list_old = self.grid.get_at(old_pos)
 
         if len(entity_list_old) > 0:
-            entity_list_old.remove((entity_id, entity))
+            entity_list_old.remove(entity)
 
         entity_list_new = self.grid.get_at(new_pos)
         if len(entity_list_new) > 0:
-            entity_list_new.append((entity_id, entity))
+            entity_list_new.append(entity)
         else:
-            self.grid.set_at(new_pos, [(entity_id, entity)])
+            self.grid.set_at(new_pos, [entity])
 
-    def sub_grid(self, pos_1: Position, pos_2: Position) -> Grid[list[tuple[EntityID, Entity]]]:
+    def sub_grid(self, pos_1: Position, pos_2: Position) -> Grid[list[Entity]]:
         p1 = Position(min(pos_1.x, pos_2.x), min(pos_1.y, pos_2.y))
         p2 = Position(max(pos_1.x, pos_2.x), max(pos_1.y, pos_2.y))
 
@@ -152,7 +184,6 @@ class TerminalRenderer():
             line += "|".join(self.buffer.get_row(y_reversed))
             line += "|\n"
             output += line
-        print(output)
 
     def clear(self) -> None:
         self.buffer = Grid(parameters.WORLD_SIZE, parameters.WORLD_SIZE, lambda : " ")
@@ -161,7 +192,7 @@ class PyGameRenderer():
     instance = None
     font: Font
     window: Surface
-    buffer: Grid[str]
+    buffer: Grid[list[tuple[int, str, Color]]]
 
     def __new__(renderer):
         if renderer.instance is None:
@@ -175,10 +206,10 @@ class PyGameRenderer():
         return renderer.instance
 
     def clear(self) -> None:
-        self.buffer: Grid[str] = Grid(parameters.WORLD_SIZE, parameters.WORLD_SIZE, lambda: " ")
+        self.buffer = Grid(parameters.WORLD_SIZE, parameters.WORLD_SIZE, lambda: [])
 
     def render(self) -> None:
-        # pump events so the window stays responsive; closing it quits cleanly
+        # pump events so the window stays responsive
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 pygame.quit()
@@ -193,14 +224,16 @@ class PyGameRenderer():
             pygame.draw.line(self.surface, parameters.GRID_COLOR, (p, 0), (p, size))
             pygame.draw.line(self.surface, parameters.GRID_COLOR, (0, p), (size, p))
 
-        # blit each non-empty cell; world y is up, screen y is down
+        # blit each non-empty cell
         for y in range(parameters.WORLD_SIZE):
             screen_y = (parameters.WORLD_SIZE - 1 - y) * parameters.CELL_SIZE
             for x in range(parameters.WORLD_SIZE):
-                ch = self.buffer.get_at(Position(x, y))
-                if ch == " ":
+                chs = sorted(self.buffer.get_at(Position(x, y)), key=lambda item: item[0])
+                if len(chs) == 0:
                     continue
-                glyph = self.font.render(ch, True, parameters.FOREGROUND_COLOR)
+                ch = chs[0][1]
+                col = chs[0][2]
+                glyph = self.font.render(ch, True, col)
                 self.surface.blit(glyph, (x * parameters.CELL_SIZE + 8, screen_y + 4))
 
         pygame.display.flip()

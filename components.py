@@ -1,11 +1,19 @@
 # Stdlib
-from entity import EntityID
-from abc import ABC
+from pygame import Color
+from typing import Any
+from abc import ABC, abstractmethod
+import parameters
+from typing import Literal
+from typing import TYPE_CHECKING
 from enum import Enum
+import random
 
 # Local
 from util import Position
 from util import Grid
+
+if TYPE_CHECKING:
+    from entity import EntityID, Entity
 
 # Components
 class ComponentID(Enum):
@@ -25,16 +33,19 @@ class ComponentID(Enum):
     RandomStrategyComponent = 10
     InputStrategyComponent = 11
     ScoutStrategyComponent = 12
-    RecruitmentStrategyComponent = 13
-    WorkerStrategyComponent = 13
+    RecruiterStrategyComponent = 13
+    RecruiteeStrategyComponent = 14
+    WorkerStrategyComponent = 15
     # Sensors
-    VisualComponent = 14
-    OdorComponent = 15
+    VisualComponent = 16
+    OdorComponent = 17
     # Pheromones
-    TrailPheromoneComponent = 16
-    ScoutPheromoneComponent = 17
-    NestPheromoneComponent = 18
-    RecruitmentPheromoneComponent = 19
+    TrailPheromoneComponent = 18
+    ScoutPheromoneComponent = 19
+    NestPheromoneComponent = 20
+    RecruitmentPheromoneComponent = 21
+    # Other
+    MemoryComponent = 22
 
 class Component(ABC):
     entity_id: EntityID
@@ -50,10 +61,14 @@ class PositionComponent(Component):
         self.id = ComponentID.PositionComponent
 
 class RenderComponent(Component):
-    representation: str
+    repr: str
+    priority: int
+    color: Color
 
-    def __init__(self, representation: str) -> None:
-        self.representation = representation
+    def __init__(self, representation: str, priority: int, color: Color = parameters.FOREGROUND_COLOR) -> None:
+        self.repr = representation
+        self.priority = priority
+        self.color = color
         self.id = ComponentID.RenderComponent
 
 class StorageComponent(Component):
@@ -93,6 +108,10 @@ class BlockingComponent(Component):
     def __init__(self) -> None:
         self.id = ComponentID.BlockingComponent
 
+class PheromoneComponent(Component):
+    def __init__(self) -> None:
+        self.id = ComponentID.PheromoneComponent
+
 # Strategy Components
 class RandomStrategyComponent(Component):
     def __init__(self) -> None:
@@ -106,9 +125,15 @@ class ScoutStrategyComponent(Component):
     def __init__(self) -> None:
         self.id = ComponentID.ScoutStrategyComponent
     
-class RecruitmentStrategyComponent(Component):
+class RecruiterStrategyComponent(Component):
+    remaining_releases: int
     def __init__(self) -> None:
-        self.id = ComponentID.RecruitmentStrategyComponent
+        self.remaining_releases = parameters.RECRUITER_RELEASES
+        self.id = ComponentID.RecruiterStrategyComponent
+
+class RecruiteeStrategyComponent(Component):
+    def __init__(self) -> None:
+        self.id = ComponentID.RecruiteeStrategyComponent
     
 class WorkerStrategyComponent(Component):
     def __init__(self) -> None:
@@ -117,7 +142,7 @@ class WorkerStrategyComponent(Component):
 # Sensor Components
 class VisualComponent(Component):
     range: int
-    view: Grid[list[EntityID]] 
+    view: Grid[Literal[-1] | list[Entity]] 
 
     def __init__(self, vision_range: int) -> None:
         self.range = vision_range
@@ -127,7 +152,7 @@ class VisualComponent(Component):
 
 class OdorComponent(Component):
     range: int
-    view: Grid[list[EntityID]] 
+    view: Grid[Literal[-1] | list[Entity]] 
 
     def __init__(self, sense_range: int) -> None:
         self.range = sense_range
@@ -136,30 +161,110 @@ class OdorComponent(Component):
         self.id = ComponentID.OdorComponent
 
 # Pheromone Components
-class TrailPheromoneComponent(Component):
+class BasePheromone(ABC):
     amount: int
+    color: Color
 
-    def __init__(self, amount: int) -> None:
-        self.amount = amount
+    @abstractmethod
+    def decay(self) -> None:
+        pass
+
+class SpreadablePheromone():
+    spread_denom: int
+
+class TrailPheromoneComponent(Component, BasePheromone):
+    def __init__(self) -> None:
+        self.amount = parameters.TRAIL_BASE_STRENGTH
+        self.color = parameters.TRAIL_COLOR
         self.id = ComponentID.TrailPheromoneComponent
 
-class ScoutPheromoneComponent(Component):
-    amount: int
+    def decay(self) -> None:
+        self.amount -= parameters.TRAIL_DECAY_AMOUNT
 
-    def __init__(self, amount: int) -> None:
-        self.amount = amount
+class ScoutPheromoneComponent(Component, BasePheromone):
+    def __init__(self) -> None:
+        self.amount = parameters.SCOUT_BASE_STRENGTH
+        self.color = parameters.SCOUT_COLOR
         self.id = ComponentID.ScoutPheromoneComponent
 
-class NestPheromoneComponent(Component):
-    amount: int
-     
-    def __init__(self, amount: int) -> None:
-        self.amount = amount
+    def decay(self) -> None:
+        self.amount -= parameters.SCOUT_DECAY_AMOUNT
+
+class NestPheromoneComponent(Component, BasePheromone, SpreadablePheromone):
+    def __init__(self) -> None:
+        self.amount = parameters.NEST_BASE_STRENGTH
+        self.color = parameters.NEST_COLOR
+        self.spread_denom = parameters.NEST_SPREAD_DENOM
         self.id = ComponentID.NestPheromoneComponent
 
-class RecruitmentPheromone(Component):
-    amount: int
+    def decay(self) -> None:
+        self.amount -= parameters.NEST_DECAY_AMOUNT
 
-    def __init__(self, amount: int) -> None:
-        self.amount = amount
+class RecruitmentPheromoneComponent(Component, BasePheromone, SpreadablePheromone):
+    def __init__(self) -> None:
+        self.amount = parameters.RECRUITMENT_BASE_STRENGTH
+        self.color = parameters.RECRUITMENT_COLOR
+        self.spread_denom = parameters.NEST_SPREAD_DENOM
         self.id = ComponentID.RecruitmentPheromoneComponent
+
+    def decay(self) -> None:
+        self.amount -= parameters.RECRUITMENT_DECAY_AMOUNT
+
+# Other Components
+class MemoryComponent(Component):
+    memories: dict[str, Memory[Any]]
+
+    def __init__(self) -> None:
+        self.memories = {}
+        self.id = ComponentID.MemoryComponent
+
+    def get[T](self, key: str, _mem_type: type[T]) -> T | None:
+        mem = self.memories.get(key)
+        if mem is None:
+            return None
+        return mem.value
+
+# Helper Classes
+class Memory[T](ABC):
+    value: T
+
+    @abstractmethod
+    def decay(self) -> None:
+        pass
+
+class PositionMemory(Memory[Position]):
+    def __init__(self, pos: Position) -> None:
+        self.value = pos
+
+    def decay(self) -> None:
+        decays = random.choices(parameters.DECAY_AMOUNTS, parameters.DECAY_WEIGHTS, k=2)
+        self.value = self.value + Position(decays[0], decays[1])
+
+COMPONENT_REGISTRY: dict[ComponentID, type[Component]] = {
+    ComponentID.PositionComponent: PositionComponent,
+    ComponentID.MoveComponent: MoveComponent,
+    ComponentID.RenderComponent: RenderComponent,
+    ComponentID.StorageComponent: StorageComponent,
+    ComponentID.AntComponent: AntComponent,
+    ComponentID.FoodComponent: FoodComponent,
+    ComponentID.NestComponent: NestComponent,
+    ComponentID.VisibleComponent: VisibleComponent,
+    ComponentID.BlockingComponent: BlockingComponent,
+    ComponentID.PheromoneComponent: PheromoneComponent,
+    ComponentID.RandomStrategyComponent: RandomStrategyComponent,
+    ComponentID.InputStrategyComponent: InputStrategyComponent,
+    ComponentID.ScoutStrategyComponent: ScoutStrategyComponent,
+    ComponentID.RecruiterStrategyComponent: RecruiterStrategyComponent,
+    ComponentID.RecruiteeStrategyComponent: RecruiteeStrategyComponent,
+    ComponentID.WorkerStrategyComponent: WorkerStrategyComponent,
+    ComponentID.VisualComponent: VisualComponent,
+    ComponentID.OdorComponent: OdorComponent,
+    ComponentID.TrailPheromoneComponent: TrailPheromoneComponent,
+    ComponentID.ScoutPheromoneComponent: ScoutPheromoneComponent,
+    ComponentID.NestPheromoneComponent: NestPheromoneComponent,
+    ComponentID.RecruitmentPheromoneComponent: RecruitmentPheromoneComponent,
+    ComponentID.MemoryComponent: MemoryComponent,
+}
+
+def create_component_from_id(component_id: ComponentID, *args: Any, **kwargs: Any) -> Component:
+    return COMPONENT_REGISTRY[component_id](*args, **kwargs)

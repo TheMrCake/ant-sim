@@ -1,4 +1,5 @@
 # Stdlib
+from typing import Final
 from enum import Enum
 from copy import copy, deepcopy
 from collections.abc import Callable
@@ -14,11 +15,40 @@ class Direction(Enum):
     N    = 7
     NE   = 8
 
-DIRECTIONS: set[Direction] = {
+    def opposite(self) -> Direction:
+        index = len(DIRECTIONS) - 1 - self.value
+        return DIRECTIONS[index]
+
+    def left(self) -> Direction:
+        match self:
+            case Direction.S | Direction.SW:
+                return DIRECTIONS[self.value + 1]
+            case Direction.E | Direction.SE:
+                return DIRECTIONS[self.value + 3]
+            case Direction.N | Direction.NE:
+                return DIRECTIONS[self.value - 1]
+            case Direction.W | Direction.NW:
+                return DIRECTIONS[self.value - 3]
+            case Direction.NONE:
+                return self
+    def right(self) -> Direction:
+        match self:
+            case Direction.S | Direction.SE:
+                return DIRECTIONS[self.value - 1]
+            case Direction.W | Direction.SW:
+                return DIRECTIONS[self.value + 3]
+            case Direction.N | Direction.NW:
+                return DIRECTIONS[self.value + 1]
+            case Direction.E | Direction.NE:
+                return DIRECTIONS[self.value - 3]
+            case Direction.NONE:
+                return self
+
+DIRECTIONS: Final[list[Direction]] = [
     Direction.SW, Direction.S, Direction.SE,
     Direction.W,  Direction.NONE, Direction.E,
     Direction.NW, Direction.N,  Direction.NE,
-}
+]
 
 class Position():
     x: int
@@ -27,6 +57,12 @@ class Position():
     def __init__(self, x: int, y: int) -> None:
         self.x = x
         self.y = y
+
+    def __add__(self, other: object) -> Position:
+        if not isinstance(other, Position):
+            return NotImplemented
+        return Position(self.x + other.x, self.y + other.y)
+    
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Position):
             return NotImplemented
@@ -68,13 +104,13 @@ class Grid[T]():
     width: int
     height: int
     buffer: list[T]
-    default_factory: Callable
+    default_factory: Callable[[], T]
 
     def __init__(self, width: int, height: int, default_factory: Callable = lambda: None) -> None:
         self.width = width
         self.height = height
         self.default_factory = default_factory
-        self.buffer = [default_factory()] * width * height
+        self.buffer = [default_factory() for _ in range(width * height)]
 
     def pos_to_index(self, pos: Position) -> int:
         return pos.x + (self.width * pos.y)

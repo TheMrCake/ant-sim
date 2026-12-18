@@ -8,8 +8,8 @@ import time
 from util import *
 from components import *
 from entity import *
-from systems import SystemManager
-from resources import PyGameRenderer, EntityManager
+from systems import *
+from resources import *
 import parameters
 
 def main() -> None:
@@ -17,11 +17,23 @@ def main() -> None:
     sm = SystemManager()
     renderer = PyGameRenderer() # Terminal_Renderer()
 
-    ant: PreEntity = [AntComponent(), VisibleComponent(), MoveComponent(), PositionComponent(), RenderComponent("A"), StorageComponent(), VisualComponent(2), ScoutStrategyComponent(), OdorComponent(4)]
-    food: PreEntity = [FoodComponent(), VisibleComponent(), PositionComponent(Position(4, 4)), StorageComponent(), RenderComponent("F")]
-    nest: PreEntity = [NestComponent(), VisibleComponent(), PositionComponent(), RenderComponent("N")]
+    ants: list[PreEntity] = [[AntComponent(),
+         VisibleComponent(),
+         MoveComponent(),
+         PositionComponent(parameters.NEST_POS),
+         RenderComponent("A", 1),
+         StorageComponent(),
+         VisualComponent(2),
+         ScoutStrategyComponent(),
+         OdorComponent(4),
+         MemoryComponent()]
+        for i in range(parameters.NUM_ANTS)]
+    food: PreEntity = [FoodComponent(), VisibleComponent(), PositionComponent(Position(20, 23)), StorageComponent(), RenderComponent("F", 2)]
+    nest: PreEntity = [NestComponent(), VisibleComponent(), PositionComponent(parameters.NEST_POS), RenderComponent("N", 0)]
 
-    em.add_entities([ant, food, nest])
+    initial_entities = [food, nest]
+    initial_entities.extend(ants)
+    em.add_entities(initial_entities)
 
     for component_id, system in sm.init_systems.items():
         entities = filter(lambda entity: entity.get_component(component_id) != None, em.entities.values())
@@ -33,19 +45,19 @@ def main() -> None:
     while True:
         start_time = time.perf_counter()
 
-        # 1. Clear previous render buffer
+        # Clear previous render buffer
         renderer.clear()
 
-        # 2. Run Systems sequentially
+        # Run Systems sequentially
         for component_id, system in sm.systems.items():
             entities = filter(lambda entity: entity.get_component(component_id) != None, em.entities.values())
-            for entity in entities:
+            for entity in list(entities):
                 system(entity)
 
-        # 3. Present frame
+        # Present frame
         renderer.render()
 
-        # 4. Lock frame rate
+        # Lock frame rate
         elapsed = time.perf_counter() - start_time
         sleep_time = parameters.TICK_TIME - elapsed
         if sleep_time > 0:

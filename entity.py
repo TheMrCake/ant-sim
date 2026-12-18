@@ -1,11 +1,12 @@
 # Stdlib
-from uuid import uuid1, UUID 
+from typing import TYPE_CHECKING
+from uuid import UUID 
 from typing import cast
 
 # Local
-from components import ComponentID
 from components import Component
-from components import EntityID
+if TYPE_CHECKING:
+    from components import ComponentID
 
 
 # Entity Manager
@@ -17,6 +18,7 @@ class Entity():
     components: dict[ComponentID, Component]
 
     def __init__(self, entity_id: UUID, pre_entity: PreEntity) -> None:
+        self.id = entity_id
         self.components = {}
 
         for component in pre_entity:
