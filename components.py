@@ -15,7 +15,6 @@ from util import Grid
 import parameters
 
 if TYPE_CHECKING:
-    from resources import EntityManager
     from entity import EntityID, Entity, PreEntity
 
 # Components
@@ -82,9 +81,8 @@ class DepositComponent(Component):
         self.elements = []
         self.id = ComponentID.DepositComponent
 
-    def add_element(self, entity: Entity) -> None:
-        EntityManager().remove_entity(entity.id)
-        self.elements.append(list(entity.components.values()))
+    def add_element(self, pre_entity: PreEntity) -> None:
+        self.elements.append(pre_entity)
 
 class StorageComponent(Component):
     capacity: int
@@ -95,22 +93,21 @@ class StorageComponent(Component):
         self.elements = []
         self.id = ComponentID.StorageComponent
 
-    def add_element(self, entity: Entity) -> None | Entity:
+    def add_element(self, pre_entity: PreEntity) -> None | PreEntity:
         if self.at_capacity():
-            return entity
-        EntityManager().remove_entity(entity.id)
-        self.elements.append(list(entity.components.values()))
+            return pre_entity
+        self.elements.append(list(pre_entity))
 
-    def pop(self, index: int = 0) -> Entity:
-        return EntityManager().add_entity_full(self.elements.pop(index))
+    def pop(self, index: int = 0) -> PreEntity:
+        return self.elements.pop(index)
 
     def at_capacity(self) -> bool:
         return len(self.elements) >= self.capacity
     
 class MoveComponent(Component):
-    new_position: Position
+    new_position: Position | None
 
-    def __init__(self, new_position: Position = Position(0, 0)) -> None:
+    def __init__(self, new_position: Position | None = None) -> None:
         self.new_position = new_position
         self.id = ComponentID.MoveComponent
 
@@ -139,6 +136,9 @@ class PheromoneComponent(Component):
     def __init__(self) -> None:
         self.id = ComponentID.PheromoneComponent
 
+class PickupableComponent(Component):
+    def __init__(self) -> None:
+        self.id = ComponentID.PickupableComponent
 # Strategy Components
 class RandomStrategyComponent(Component):
     def __init__(self) -> None:
@@ -154,8 +154,10 @@ class ScoutStrategyComponent(Component):
     
 class RecruiterStrategyComponent(Component):
     remaining_releases: int
+    remaining_ticks: int
     def __init__(self) -> None:
         self.remaining_releases = parameters.RECRUITER_RELEASES
+        self.remaining_ticks = parameters.RECRUITER_SEARCH_TICKS
         self.id = ComponentID.RecruiterStrategyComponent
     
 class WorkerStrategyComponent(Component):
@@ -227,7 +229,7 @@ class RecruitmentPheromoneComponent(Component, BasePheromone, SpreadablePheromon
     def __init__(self) -> None:
         self.amount = parameters.RECRUITMENT_BASE_STRENGTH
         self.color = parameters.RECRUITMENT_COLOR
-        self.spread_denom = parameters.NEST_SPREAD_DENOM
+        self.spread_denom = parameters.RECRUITMENT_SPREAD_DENOM
         self.id = ComponentID.RecruitmentPheromoneComponent
 
     def decay(self) -> None:
@@ -245,23 +247,60 @@ class MemoryComponent(Component):
         mem = self.memories.get(key)
         if mem is None:
             return None
-        return mem.value
+        return mem.fuzzed()
+
+    def forget[T](self, key: str) -> None:
+        self.memories.pop(key, None)
+
+    def refresh(self, key: str, value: Memory[Any]):
+        mem = self.memories.get(key)
+        if mem is None:
+            self.memories.update({key: value})
+            return
+        mem.refresh(value.value)
 
 # Helper Classes
 class Memory[T](ABC):
     value: T
+    age: int
+    max_age: float
+    fuzz_per_tick: float
+    max_fuzz: float
+
+    def __init__(self, value: T, max_age: int, fuzz_per_tick: float, max_fuzz: float) -> None:
+        self.value = value
+        self.age = 0
+        self.max_age = max_age
+        self.max_fuzz = max_fuzz
+        self.fuzz_per_tick = fuzz_per_tick
+
+    def decay(self) -> None:
+        self.age += 1
+
+    def refresh(self, value: T) -> None:
+        self.value = value
+        self.age = 0
+
+    def fuzzed(self) -> T:
+        sigma = min(self.fuzz_per_tick * (self.age ** 2), self.max_fuzz)
+        if sigma == 0:
+            return self.value
+        return self.gauss(self.value, sigma)
 
     @abstractmethod
-    def decay(self) -> None:
+    def gauss(self, value: T, sigma: float) -> T:
         pass
 
 class PositionMemory(Memory[Position]):
     def __init__(self, pos: Position) -> None:
         self.value = pos
+        self.age = 0
+        self.max_age = parameters.MEMORY_MAX_AGE
+        self.fuzz_per_tick = parameters.MEMORY_FUZZ_PER_TICK
+        self.max_fuzz = parameters.MEMORY_MAX_FUZZ
 
-    def decay(self) -> None:
-        decays = random.choices(parameters.DECAY_AMOUNTS, parameters.DECAY_WEIGHTS, k=2)
-        self.value = self.value + Position(decays[0], decays[1])
+    def gauss(self, value: Position, sigma: float) -> Position:
+        return Position(round(value.x + random.gauss(0, sigma)), round(value.y + random.gauss(0, sigma)))
 
 COMPONENT_REGISTRY: dict[ComponentID, type[Component]] = {
     ComponentID.PositionComponent: PositionComponent,
@@ -273,6 +312,7 @@ COMPONENT_REGISTRY: dict[ComponentID, type[Component]] = {
     ComponentID.NestComponent: NestComponent,
     ComponentID.VisibleComponent: VisibleComponent,
     ComponentID.BlockingComponent: BlockingComponent,
+    ComponentID.PickupableComponent: PickupableComponent,
     ComponentID.PheromoneComponent: PheromoneComponent,
     ComponentID.RandomStrategyComponent: RandomStrategyComponent,
     ComponentID.InputStrategyComponent: InputStrategyComponent,

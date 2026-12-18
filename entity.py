@@ -23,8 +23,8 @@ class Entity():
 
         for component in pre_entity:
             component.entity_id = entity_id
-            self.components.update({component.id: component})
-    
+            self.components.update({component.id: component})  
+      
     def get_component_or_panic[T](self, component_id: ComponentID) -> T:
         component = self.components[component_id]
         return cast(T, component)

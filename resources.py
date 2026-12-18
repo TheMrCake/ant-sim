@@ -13,7 +13,7 @@ from pygame import Font
 import parameters
 from util import Grid, Position
 from entity import Entity
-from components import ComponentID
+from components import ComponentID, PositionComponent
 
 if TYPE_CHECKING:
     from components import Component
@@ -76,8 +76,10 @@ class EntityManager():
 
 
     def remove_entity(self, entity_id: EntityID) -> None:
-        self.entities.pop(entity_id, None)
-            
+        entity = self.entities.pop(entity_id, None)
+        position_comp: PositionComponent | None = entity.get_component(ComponentID.PositionComponent) if entity is not None else None
+        if entity is not None and position_comp is not None:
+            PositionGrid().grid.get_at(position_comp.position).remove(entity)
 
     def add_or_update_component(self, entity_id: EntityID, component: Component) -> None:
         entity: Entity | None = self.entities.get(entity_id, None)

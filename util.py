@@ -79,10 +79,13 @@ class Position():
         return Position(self.x * other, self.y * other)
         
     # idk why __rfloordiv__ wasn't working, so I did this
-    def floor_div(self, other: object) -> Position:
-        if not isinstance(other, int):
-            return NotImplemented
+    def floor_div(self, other: int) -> Position:
         return Position(self.x // other, self.y // other)
+
+    def unit_toward(self, other: Position) -> Position:
+        dx = other.x - self.x
+        dy = other.y - self.y
+        return Position((dx > 0) - (dx < 0), (dy > 0) - (dy < 0))
 
     def __repr__(self) -> str:
         return f"({self.x}, {self.y})"
